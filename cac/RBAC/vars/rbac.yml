@@ -1,8 +1,8 @@
 ---
 # Organizações e times no AAP (sem atribuição de roles nesta etapa).
 aap_organizations:
-  - name: CESTI
-    description: Organização CESTI
+  - name: ADM
+    description: Organização ADM
     teams:
       - BD
       - Esteira

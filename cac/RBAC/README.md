@@ -55,7 +55,7 @@ export AAP_VALIDATE_CERTS='true'   # opcional
 
 | Organização | Times |
 |---|---|
-| **CESTI** | BD, Esteira, Multiplataforma, Mainframe, Armazenamento |
+| **ADM** | BD, Esteira, Multiplataforma, Mainframe, Armazenamento |
 | **PRODUÇÃO** | BD, Multiplataforma, Mainframe, Observabilidade, Atendimento |
 | **REDES** | DNS, ACL, Firewall, Balancer |
 
