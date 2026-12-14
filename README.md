@@ -10,5 +10,6 @@ Aqui ficam playbooks de referência e demonstração para uso com Ansible / Ansi
 |-------|-----------|
 | [`cac/RBAC/`](cac/RBAC/) | Organizações, times e role definitions no AAP 2.7 |
 | [`Security/Hashicorp_Vault/`](Security/Hashicorp_Vault/) | Pasta e secret de exemplo no HashiCorp Vault (KV v2) |
+| [`Security/Beyondtrust/`](Security/Beyondtrust/) | Pasta e secret de exemplo no BeyondTrust Secrets Safe |
 
 Consulte o README de cada exemplo para pré-requisitos e instruções de execução.
