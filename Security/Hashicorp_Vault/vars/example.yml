@@ -1,0 +1,16 @@
+---
+# Mount KV v2 que já existe. O playbook não habilita secrets engine.
+vault_engine_mount_point: "secret"
+
+# No KV v2 a pasta é o prefixo do path. O secret abaixo materializa
+# secret/ansible-example/ como pasta na UI.
+vault_folder: "ansible-example"
+vault_secret_name: "ansible-example-credential"
+
+vault_secret_username: "ansible-example"
+# Placeholder. Sobrescreva na execução se quiser outro valor:
+#   ansible-playbook create_folder_secret.yml -e vault_secret_password='...'
+# Com read_before_write, um valor diferente grava uma nova versão.
+# O mesmo valor não cria versão nova.
+vault_secret_password: "Example-ChangeMe-01"
+vault_secret_description: "Credencial de exemplo criada pelo playbook Ansible."

@@ -1,0 +1,20 @@
+---
+# Copie para vault_auth.yml e preencha os valores.
+# Não versionar vault_auth.yml com o token real.
+#
+#   cp vars/vault_auth.yml.example vars/vault_auth.yml
+#
+# Alternativa: variáveis de ambiente
+#   VAULT_ADDR ou ANSIBLE_HASHI_VAULT_ADDR
+#   VAULT_TOKEN ou ANSIBLE_HASHI_VAULT_TOKEN
+#   VAULT_NAMESPACE          (opcional)
+#   VAULT_CACERT             (opcional)
+#   VAULT_SKIP_VERIFY=true   (opcional; só vale se vault_validate_certs não estiver definido)
+#
+# Se o token ficar vazio, a collection tenta ~/.vault-token.
+
+vault_addr: "https://vault.exemplo.local:8200"
+vault_token: "<VAULT_TOKEN>"
+vault_namespace: ""
+vault_ca_cert: ""
+vault_validate_certs: true
