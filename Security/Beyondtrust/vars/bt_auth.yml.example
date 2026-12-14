@@ -1,0 +1,16 @@
+---
+# Copie para bt_auth.yml e preencha os valores.
+# Não versionar bt_auth.yml com o client secret real.
+#
+#   cp vars/bt_auth.yml.example vars/bt_auth.yml
+#
+# Alternativa: exportar variáveis de ambiente
+#   PASSWORD_SAFE_API_URL
+#   PASSWORD_SAFE_CLIENT_ID
+#   PASSWORD_SAFE_CLIENT_SECRET
+#   PASSWORD_SAFE_VERIFY_CA   (opcional: true, false ou caminho de um CA bundle)
+
+bt_api_url: "https://passwordsafe.exemplo.local/BeyondTrust/api/public/v3"
+bt_client_id: "<CLIENT_ID_OAUTH>"
+bt_client_secret: "<CLIENT_SECRET_OAUTH>"
+bt_verify_ca: true

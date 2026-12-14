@@ -1,0 +1,4 @@
+---
+collections:
+  - name: beyondtrust.secrets_safe
+    version: ">=1.3.3"

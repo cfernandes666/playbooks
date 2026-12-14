@@ -1,0 +1,33 @@
+---
+# Pasta que já existe no Secrets Safe.
+# folders_create não cria a raiz: o pai é localizado pelo nome em folders_list.
+bt_parent_folder: "PASTA_PAI"
+
+# Pasta e credencial de exemplo criadas por este playbook.
+bt_folder_name: "ansible-example"
+bt_folder_description: "Pasta de exemplo criada pelo playbook Ansible"
+
+bt_secret_title: "ansible-example-credential"
+bt_secret_description: "Credencial de exemplo. Troque a senha antes do primeiro uso."
+bt_secret_notes: "Criada pelo playbook Security/Beyondtrust. Reexecuções não alteram o valor."
+bt_secret_username: "ansible-example"
+# Placeholder. Sobrescreva na primeira execução, por exemplo:
+#   ansible-playbook create_folder_secret.yml -e bt_secret_password='...'
+# Se o secret já existir, a senha não é atualizada.
+bt_secret_password: "Example-ChangeMe-01"
+
+# Caminho da pasta (sem o título) usado pelo lookup de existência.
+# Vazio: o playbook monta a cadeia de nomes a partir do ParentId.
+# Preencha se o FolderPath na API for diferente dessa cadeia.
+bt_secret_folder_path: ""
+
+# Versão recomendada pela collection. 3.0 usa owner_id; 3.1+ usa user_id.
+bt_api_version: "3.1"
+
+# API 3.1+: user_id de um usuário que já existe no Password Safe.
+# API 3.0: troque por owner_id (e owner_type no playbook não é obrigatório aqui).
+bt_secret_owners:
+  - user_id: "CHANGE_ME"
+
+bt_log_level: "WARNING"
+bt_log_file_name: "{{ playbook_dir }}/beyondtrust-ansible"
