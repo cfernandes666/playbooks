@@ -1,0 +1,5 @@
+---
+collections:
+  # vault_kv2_write e read_before_write existem desde 4.2.0.
+  - name: community.hashi_vault
+    version: ">=4.2.0"
