@@ -1,0 +1,476 @@
+---
+# Playbook: garante várias VMs no vCenter a partir de vars/vms.yml.
+#
+# A lista é o estado desejado. VM que já existe é reconfigurada
+# (CPU, memória, anotação, rede, discos de dados) e não é clonada de novo.
+# Customization de SO roda só na criação.
+# Este playbook não remove VM. state: absent é rejeitado.
+#
+# Pré-requisitos:
+#   ansible-galaxy collection install -r requirements.yml
+#   pip install 'pyVmomi>=8.0.3.0.1' vmware-vcenter 'vcf-sdk>=9.0.0.0'
+#   cp vars/vcenter_auth.yml.example vars/vcenter_auth.yml
+#
+# Validar só a lista, sem conectar no vCenter:
+#   ansible-playbook create_vms.yml --tags validate
+#
+# Execução:
+#   ansible-playbook create_vms.yml
+
+- name: Garantir VMs no vCenter a partir da lista
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+  vars_files:
+    - vars/vms.yml
+
+  module_defaults:
+    community.vmware.vmware_guest:
+      hostname: "{{ vcenter_hostname }}"
+      username: "{{ vcenter_username }}"
+      password: "{{ vcenter_password }}"
+      validate_certs: "{{ vcenter_validate_certs | bool }}"
+      port: "{{ vcenter_port | int }}"
+    community.vmware.vmware_vm_info:
+      hostname: "{{ vcenter_hostname }}"
+      username: "{{ vcenter_username }}"
+      password: "{{ vcenter_password }}"
+      validate_certs: "{{ vcenter_validate_certs | bool }}"
+      port: "{{ vcenter_port | int }}"
+    community.vmware.vmware_guest_info:
+      hostname: "{{ vcenter_hostname }}"
+      username: "{{ vcenter_username }}"
+      password: "{{ vcenter_password }}"
+      validate_certs: "{{ vcenter_validate_certs | bool }}"
+      port: "{{ vcenter_port | int }}"
+
+  pre_tasks:
+    - name: Validar a lista antes de falar com o vCenter
+      tags:
+        - validate
+      block:
+        - name: Validar destino comum e a lista
+          ansible.builtin.assert:
+            that:
+              - vcenter_vms is sequence
+              - vcenter_vms is not string
+              - vcenter_vms | length > 0
+              - vcenter_datacenter | default('') | length > 0
+              - vcenter_datacenter is not search('/')
+              - vcenter_folder | default('') is match('^/[^/]+/vm(/[^/]+)*$')
+              - vcenter_template | default('') | length > 0
+              - vcenter_datastore | default('') | length > 0
+              - vcenter_network | default('') | length > 0
+              - >-
+                (vcenter_vm_state | default('present') | lower)
+                in ['present', 'poweredon', 'powered-on', 'poweredoff', 'powered-off']
+            fail_msg: >-
+              Ajuste vars/vms.yml. vcenter_vms precisa ser uma lista com ao menos
+              uma VM. vcenter_folder é caminho absoluto (/DATACENTER/vm/pasta),
+              sem barra no final. vcenter_vm_state aceita present, poweredon
+              ou poweredoff.
+
+        - name: Validar cada item da lista
+          vars:
+            _state: "{{ item.state | default(vcenter_vm_state) | lower }}"
+            _folder: "{{ item.folder | default(vcenter_folder) }}"
+            _cores: "{{ item.num_cpu_cores_per_socket | default(1) }}"
+            _device: "{{ item.device_type | default(vcenter_device_type) | default('vmxnet3', true) }}"
+          ansible.builtin.assert:
+            that:
+              - item is mapping
+              - item.name is string
+              - item.name | length > 0
+              - item.name | length <= 80
+              - item.name == (item.name | trim)
+              - item.name is not search('/')
+              - item.memory_mb is defined
+              - (item.memory_mb | string) is match('^[1-9][0-9]*$')
+              - (item.memory_mb | int) >= 4
+              - (item.memory_mb | int) <= 16777216
+              - ((item.memory_mb | int) % 4) == 0
+              - item.num_cpus is defined
+              - (item.num_cpus | string) is match('^[1-9][0-9]*$')
+              - (item.num_cpus | int) >= 1
+              - (item.num_cpus | int) <= 768
+              - (_cores | string) is match('^[1-9][0-9]*$')
+              - (_cores | int) >= 1
+              - ((_cores | int) <= (item.num_cpus | int))
+              - ((item.num_cpus | int) % (_cores | int)) == 0
+              - _state in ['present', 'poweredon', 'powered-on', 'poweredoff', 'powered-off']
+              - _folder is match('^/[^/]+/vm(/[^/]+)*$')
+              - (item.template | default(vcenter_template) | length) > 0
+              - item.name != (item.template | default(vcenter_template))
+              - (item.datastore | default(vcenter_datastore) | length) > 0
+              - (item.network | default(vcenter_network) | length) > 0
+              - (item.datacenter | default(vcenter_datacenter) | length) > 0
+              - (item.datacenter | default(vcenter_datacenter)) is not search('/')
+              - _device in ['e1000', 'e1000e', 'pcnet32', 'vmxnet2', 'vmxnet3', 'sriov']
+              - item.data_disks is not defined or item.data_disks is sequence
+              - item.data_disks is not defined or item.data_disks is not string
+              - item.ip is not defined or item.ip is string
+              - (item.ip | default('') | length) == 0 or (item.customize | default(false) | bool)
+              - not (item.customize | default(false) | bool) or (item.ip | default('') | length) == 0 or (item.netmask | default('') | length) > 0
+              - not (item.customize | default(false) | bool) or (item.ip | default('') | length) == 0 or (item.gateway | default('') | length) > 0
+              - >-
+                not (item.customize | default(false) | bool)
+                or (item.hostname | default(item.name)) is match('^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$')
+            fail_msg: >-
+              Item inválido em vcenter_vms ({{ item.name | default('sem nome') }}).
+              Cada VM precisa de name, memory_mb (múltiplo de 4) e num_cpus.
+              num_cpus precisa ser múltiplo de num_cpu_cores_per_socket.
+              Estado aceito: present, poweredon, poweredoff.
+              Este playbook não aceita absent, restarted nem reboot.
+              IP estático exige customize: true, netmask e gateway.
+              Hostname de customization não aceita underscore.
+          loop: "{{ vcenter_vms }}"
+          loop_control:
+            label: "{{ item.name | default('(sem nome)') }}"
+
+        - name: Validar nomes únicos na lista
+          ansible.builtin.assert:
+            that:
+              - >-
+                (vcenter_vms | map(attribute='name') | list | length)
+                == (vcenter_vms | map(attribute='name') | unique | list | length)
+            fail_msg: "Há nomes repetidos em vcenter_vms. Cada VM da lista precisa de um name único."
+
+        - name: Validar discos de dados
+          ansible.builtin.assert:
+            that:
+              - (item.1.size_gb | string) is match('^[1-9][0-9]*$')
+              - item.1.type is defined
+              - item.1.type in ['thin', 'thick', 'eagerzeroedthick']
+              - item.1.controller_type is defined
+              - item.1.controller_type in ['buslogic', 'lsilogic', 'lsilogicsas', 'paravirtual', 'sata', 'nvme']
+              - (item.1.controller_number | string) is match('^[0-3]$')
+              - (item.1.unit_number | string) is match('^[0-9]+$')
+              - >-
+                (
+                  item.1.controller_type == 'sata'
+                  and (item.1.unit_number | int) >= 0
+                  and (item.1.unit_number | int) <= 29
+                )
+                or (
+                  item.1.controller_type == 'nvme'
+                  and (item.1.unit_number | int) >= 0
+                  and (item.1.unit_number | int) <= 14
+                )
+                or (
+                  item.1.controller_type in ['buslogic', 'lsilogic', 'lsilogicsas', 'paravirtual']
+                  and (item.1.unit_number | int) >= 0
+                  and (item.1.unit_number | int) <= 15
+                  and (item.1.unit_number | int) != 7
+                )
+            fail_msg: >-
+              Disco inválido em {{ item.0.name }} (unit {{ item.1.unit_number | default('?') }}).
+              Informe size_gb, type, controller_type, controller_number e unit_number.
+              Na controladora SCSI a unidade 7 é reservada.
+          loop: "{{ vcenter_vms | subelements('data_disks', skip_missing=True) }}"
+          loop_control:
+            label: "{{ item.0.name }}:{{ item.1.unit_number | default('?') }}"
+
+        - name: Validar unit_number único por VM
+          ansible.builtin.assert:
+            that:
+              - >-
+                (item.data_disks | map(attribute='unit_number') | list | length)
+                == (item.data_disks | map(attribute='unit_number') | unique | list | length)
+            fail_msg: "A VM {{ item.name }} repete unit_number em data_disks."
+          loop: "{{ vcenter_vms }}"
+          when: (item.data_disks | default([])) | length > 0
+          loop_control:
+            label: "{{ item.name }}"
+
+        - name: Montar a lista resolvida
+          ansible.builtin.set_fact:
+            vcenter_vms_resolved: "{{ (vcenter_vms_resolved | default([])) + [_vm] }}"
+          vars:
+            _state_raw: "{{ item.state | default(vcenter_vm_state) | lower }}"
+            _datastore: "{{ item.datastore | default(vcenter_datastore) }}"
+            _vm: "{{ {
+              'name': item.name,
+              'template': item.template | default(vcenter_template),
+              'folder': item.folder | default(vcenter_folder),
+              'datacenter': item.datacenter | default(vcenter_datacenter),
+              'cluster': item.cluster | default(vcenter_cluster | default('', true), true),
+              'esxi_hostname': item.esxi_hostname | default(vcenter_esxi_hostname | default('', true), true),
+              'resource_pool': item.resource_pool | default(vcenter_resource_pool | default('', true), true),
+              'datastore': _datastore,
+              'memory_mb': item.memory_mb | int,
+              'num_cpus': item.num_cpus | int,
+              'num_cpu_cores_per_socket': item.num_cpu_cores_per_socket | default(1) | int,
+              'network': item.network | default(vcenter_network),
+              'device_type': item.device_type | default(vcenter_device_type) | default('vmxnet3', true),
+              'annotation': item.annotation | default(vcenter_annotation) | default('VM garantida pelo playbook Ansible.', true),
+              'state': (
+                'poweredon' if _state_raw in ['poweredon', 'powered-on']
+                else ('poweredoff' if _state_raw in ['poweredoff', 'powered-off'] else _state_raw)
+              ),
+              'customize': (item.customize | default(false) | bool),
+              'hostname': item.hostname | default(item.name),
+              'domain': item.domain | default(vcenter_domain | default('', true), true),
+              'dns_servers': item.dns_servers | default(vcenter_dns_servers | default([], true), true),
+              'ip': item.ip | default(''),
+              'netmask': item.netmask | default(''),
+              'gateway': item.gateway | default(''),
+              'data_disks': (
+                item.data_disks | default([])
+                | map('combine', {'datastore': _datastore})
+                | list
+              )
+            } }}"
+          loop: "{{ vcenter_vms }}"
+          loop_control:
+            label: "{{ item.name }}"
+          changed_when: false
+
+        - name: Validar placement, pasta e estado resolvidos
+          ansible.builtin.assert:
+            that:
+              - vcenter_vms_resolved | length == vcenter_vms | length
+              - item.state in ['present', 'poweredon', 'poweredoff']
+              - (item.cluster | length > 0) != (item.esxi_hostname | length > 0)
+              - item.folder.split('/')[1] == item.datacenter
+              - item.folder.split('/')[2] == 'vm'
+              - (item.num_cpus % item.num_cpu_cores_per_socket) == 0
+            fail_msg: >-
+              A VM {{ item.name }} ficou inconsistente depois de aplicar os
+              padrões. Informe só um destino (cluster ou esxi_hostname).
+              A pasta precisa ser /{{ item.datacenter }}/vm ou um subcaminho,
+              sem barra no final. Estado final: present, poweredon ou poweredoff.
+          loop: "{{ vcenter_vms_resolved }}"
+          loop_control:
+            label: "{{ item.name }}"
+
+        - name: Mostrar a lista resolvida
+          ansible.builtin.debug:
+            msg: >-
+              {{ item.name }}: {{ item.num_cpus }} vCPU,
+              {{ item.memory_mb }} MB, estado {{ item.state }},
+              pasta {{ item.folder }}, rede {{ item.network }}
+          loop: "{{ vcenter_vms_resolved }}"
+          loop_control:
+            label: "{{ item.name }}"
+          changed_when: false
+          tags:
+            - never
+
+    - name: Verificar se vars/vcenter_auth.yml existe
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/vars/vcenter_auth.yml"
+      register: vcenter_auth_file
+
+    - name: Carregar credenciais (arquivo opcional)
+      ansible.builtin.include_vars:
+        file: vars/vcenter_auth.yml
+      when: vcenter_auth_file.stat.exists
+
+    - name: Resolver autenticação (arquivo, vars ou ambiente)
+      vars:
+        _hostname_env: >-
+          {{
+            lookup('ansible.builtin.env', 'VCENTER_HOSTNAME')
+            | default(lookup('ansible.builtin.env', 'VMWARE_HOST'), true)
+          }}
+        _username_env: >-
+          {{
+            lookup('ansible.builtin.env', 'VCENTER_USERNAME')
+            | default(lookup('ansible.builtin.env', 'VMWARE_USER'), true)
+          }}
+        _password_env: >-
+          {{
+            lookup('ansible.builtin.env', 'VCENTER_PASSWORD')
+            | default(lookup('ansible.builtin.env', 'VMWARE_PASSWORD'), true)
+          }}
+        _validate_env: >-
+          {{
+            lookup('ansible.builtin.env', 'VCENTER_VALIDATE_CERTS')
+            | default(lookup('ansible.builtin.env', 'VMWARE_VALIDATE_CERTS'), true)
+          }}
+        _port_env: >-
+          {{
+            lookup('ansible.builtin.env', 'VCENTER_PORT')
+            | default(lookup('ansible.builtin.env', 'VMWARE_PORT'), true)
+          }}
+      ansible.builtin.set_fact:
+        vcenter_hostname: >-
+          {{
+            vcenter_hostname
+            | default(_hostname_env, true)
+            | regex_replace('^https?://', '')
+            | regex_replace('/+$', '')
+          }}
+        vcenter_username: "{{ vcenter_username | default(_username_env, true) }}"
+        vcenter_password: "{{ vcenter_password | default(_password_env, true) }}"
+        vcenter_validate_certs: "{{ (vcenter_validate_certs | default(_validate_env | default('true', true), true)) | bool }}"
+        vcenter_port: "{{ vcenter_port | default(_port_env, true) | default(443, true) | int }}"
+      no_log: true
+      changed_when: false
+
+    - name: Validar parâmetros de autenticação
+      ansible.builtin.assert:
+        that:
+          - vcenter_hostname | default('') | length > 0
+          - vcenter_username | default('') | length > 0
+          - vcenter_password | default('') | length > 0
+          - (vcenter_port | int) > 0
+        fail_msg: >-
+          Defina vcenter_hostname, vcenter_username e vcenter_password
+          em vars/vcenter_auth.yml (veja vars/vcenter_auth.yml.example)
+          ou via VCENTER_HOSTNAME / VCENTER_USERNAME / VCENTER_PASSWORD.
+
+  tasks:
+    - name: Ler as VMs já presentes nas pastas da lista
+      community.vmware.vmware_vm_info:
+        folder: "{{ item }}"
+        vm_type: vm
+      loop: "{{ vcenter_vms_resolved | map(attribute='folder') | unique | list }}"
+      loop_control:
+        label: "{{ item }}"
+      register: vcenter_folder_inventory
+      changed_when: false
+
+    - name: Montar os nomes que já existem nessas pastas
+      ansible.builtin.set_fact:
+        vcenter_existing_names: >-
+          {{
+            vcenter_folder_inventory.results
+            | map(attribute='virtual_machines')
+            | flatten
+            | map(attribute='guest_name')
+            | unique
+            | list
+          }}
+      changed_when: false
+
+    - name: Garantir configuração das VMs da lista
+      vars:
+        _network_base:
+          name: "{{ item.network }}"
+          device_type: "{{ item.device_type }}"
+          start_connected: true
+        _network_static: >-
+          {{
+            {
+              'type': 'static',
+              'ip': item.ip,
+              'netmask': item.netmask,
+              'gateway': item.gateway
+            }
+            if (
+              item.customize | bool
+              and item.name not in vcenter_existing_names
+              and item.ip | length > 0
+            )
+            else {}
+          }}
+        _customization: >-
+          {{
+            {'hostname': item.hostname}
+            | combine({'domain': item.domain} if item.domain | length > 0 else {})
+            | combine({'dns_servers': item.dns_servers} if item.dns_servers | length > 0 else {})
+          }}
+      community.vmware.vmware_guest:
+        name: "{{ item.name }}"
+        folder: "{{ item.folder }}"
+        datacenter: "{{ item.datacenter }}"
+        cluster: "{{ item.cluster if (item.name not in vcenter_existing_names and item.cluster | length > 0) else omit }}"
+        esxi_hostname: "{{ item.esxi_hostname if (item.name not in vcenter_existing_names and item.esxi_hostname | length > 0) else omit }}"
+        resource_pool: "{{ item.resource_pool if (item.name not in vcenter_existing_names and item.resource_pool | length > 0) else omit }}"
+        datastore: "{{ item.datastore if item.name not in vcenter_existing_names else omit }}"
+        template: "{{ item.template if item.name not in vcenter_existing_names else omit }}"
+        state: present
+        annotation: "{{ item.annotation }}"
+        hardware:
+          memory_mb: "{{ item.memory_mb }}"
+          num_cpus: "{{ item.num_cpus }}"
+          num_cpu_cores_per_socket: "{{ item.num_cpu_cores_per_socket }}"
+        networks: "{{ [_network_base | combine(_network_static)] }}"
+        disk: "{{ item.data_disks if item.data_disks | length > 0 else omit }}"
+        customization: "{{ _customization if (item.customize | bool and item.name not in vcenter_existing_names) else omit }}"
+      loop: "{{ vcenter_vms_resolved }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Garantir energia das VMs com estado poweredon ou poweredoff
+      community.vmware.vmware_guest:
+        name: "{{ item.name }}"
+        folder: "{{ item.folder }}"
+        datacenter: "{{ item.datacenter }}"
+        state: "{{ item.state }}"
+      loop: "{{ vcenter_vms_resolved }}"
+      when:
+        - item.state in ['poweredon', 'poweredoff']
+        - not ansible_check_mode or item.name in vcenter_existing_names
+      loop_control:
+        label: "{{ item.name }} -> {{ item.state }}"
+
+    - name: Coletar o estado das VMs da lista
+      community.vmware.vmware_guest_info:
+        name: "{{ item.name }}"
+        datacenter: "{{ item.datacenter }}"
+        folder: "{{ item.folder }}"
+      loop: "{{ vcenter_vms_resolved }}"
+      when: not ansible_check_mode or item.name in vcenter_existing_names
+      loop_control:
+        label: "{{ item.name }}"
+      register: vcenter_vm_facts
+      changed_when: false
+
+    - name: Validar cada VM da lista contra o vCenter
+      ansible.builtin.assert:
+        that:
+          - item.instance.hw_name == item.item.name
+          - not (item.instance.hw_is_template | bool)
+          - (item.instance.hw_memtotal_mb | int) == (item.item.memory_mb | int)
+          - (item.instance.hw_processor_count | int) == (item.item.num_cpus | int)
+          - (item.instance.hw_cores_per_socket | int) == (item.item.num_cpu_cores_per_socket | int)
+          - >-
+            (item.instance.hw_folder | default('') | regex_replace('^/+|/+$', ''))
+            == (item.item.folder | regex_replace('^/+|/+$', ''))
+          - item.item.datastore in (item.instance.hw_datastores | default([]))
+          - item.item.network in ((item.instance.hw_eth0 | default({})).summary | default(''))
+          - (item.instance.annotation | default('') | trim) == (item.item.annotation | trim)
+          - item.item.state == 'present' or item.instance.hw_power_status == ('poweredOn' if item.item.state == 'poweredon' else 'poweredOff')
+        fail_msg: >-
+          A VM {{ item.item.name }} não confere com a lista.
+          Esperado: cpu={{ item.item.num_cpus }},
+          mem={{ item.item.memory_mb }},
+          rede={{ item.item.network }},
+          datastore={{ item.item.datastore }},
+          pasta={{ item.item.folder }},
+          estado={{ item.item.state }}.
+          Obtido: cpu={{ item.instance.hw_processor_count | default('?') }},
+          mem={{ item.instance.hw_memtotal_mb | default('?') }},
+          rede={{ (item.instance.hw_eth0 | default({})).summary | default('?') }},
+          datastores={{ item.instance.hw_datastores | default([]) }},
+          pasta={{ item.instance.hw_folder | default('?') }},
+          energia={{ item.instance.hw_power_status | default('?') }}.
+      loop: "{{ vcenter_vm_facts.results }}"
+      when: not (item.skipped | default(false))
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Resumo
+      vars:
+        _names: "{{ vcenter_vms_resolved | map(attribute='name') | list }}"
+        _already: "{{ vcenter_existing_names | intersect(_names) }}"
+      ansible.builtin.debug:
+        msg:
+          - "Pastas: {{ vcenter_vms_resolved | map(attribute='folder') | unique | join(', ') }}"
+          - "VMs na lista ({{ _names | length }}): {{ _names | join(', ') }}"
+          - >-
+            Já existiam: {{ _already | join(', ') if _already | length > 0 else 'nenhuma' }}
+          - >-
+            {{
+              'Check mode: VMs novas não foram criadas. A conferência final cobre só as que já existiam.'
+              if ansible_check_mode
+              else 'Cada VM da lista foi conferida no vCenter (nome, CPU, memória, núcleos, rede, datastore, pasta, anotação e energia).'
+            }}
+          - >-
+            VM retirada da lista permanece no vCenter. Este playbook não apaga VM.
