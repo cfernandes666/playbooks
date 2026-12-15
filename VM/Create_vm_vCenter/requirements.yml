@@ -1,6 +1,8 @@
 ---
 collections:
-  # vmware_guest, vmware_vm_info e vmware_guest_info.
-  # A 7.x puxa vmware.vmware e exige ansible-core >= 2.21.
-  - name: community.vmware
-    version: ">=7.0.0"
+  # netbox_ip_address reserva o próximo IP do prefixo.
+  - name: netbox.netbox
+    version: ">=3.20.0"
+  # deploy_folder_template, vm_apply_customization e vm_powerstate.
+  - name: vmware.vmware
+    version: ">=2.11.0"
