@@ -1,0 +1,17 @@
+---
+# Copie para vcenter_auth.yml e preencha os valores.
+# Não versionar vcenter_auth.yml com a senha real.
+#
+#   cp vars/vcenter_auth.yml.example vars/vcenter_auth.yml
+#
+# Alternativa: exportar variáveis de ambiente
+#   VCENTER_HOSTNAME / VCENTER_USERNAME / VCENTER_PASSWORD
+#   VCENTER_VALIDATE_CERTS / VCENTER_PORT
+# A collection também aceita VMWARE_HOST, VMWARE_USER, VMWARE_PASSWORD,
+# VMWARE_VALIDATE_CERTS e VMWARE_PORT.
+
+vcenter_hostname: "vcenter.exemplo.local"
+vcenter_username: "administrator@vsphere.local"
+vcenter_password: "<SENHA_DO_VCENTER>"
+vcenter_validate_certs: true
+vcenter_port: 443
