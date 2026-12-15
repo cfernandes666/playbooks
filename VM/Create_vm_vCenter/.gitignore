@@ -1,1 +1,2 @@
 vars/vcenter_auth.yml
+vars/netbox_auth.yml

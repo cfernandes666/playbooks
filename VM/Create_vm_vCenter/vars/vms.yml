@@ -1,67 +1,24 @@
 ---
-# Estado desejado das VMs. O playbook garante o que está nesta lista.
-# Rodar de novo não recria VM que já existe.
-# Tirar um nome da lista não apaga a VM no vCenter.
+# Cada hostname vira o nome da VM, o dns_name no NetBox e o hostname do guest.
+vm_hostnames:
+  - ansible-example-web-01
+  - ansible-example-web-02
 
-# Destino comum. Cada item de vcenter_vms pode sobrescrever.
+# Prefixo que já existe no NetBox. O playbook pega o próximo IP livre.
+netbox_prefix: "192.0.2.0/24"
+netbox_ip_status: "reserved"
+
+# Rede aplicada no guest na criação da VM. A máscara precisa bater com o prefixo.
+vm_domain: "exemplo.local"
+vm_netmask: "255.255.255.0"
+vm_gateway: "192.0.2.1"
+vm_dns_servers:
+  - "192.0.2.53"
+
 vcenter_datacenter: "DC1"
 vcenter_cluster: "Cluster-Prod"
-# Um dos dois: vcenter_cluster ou vcenter_esxi_hostname. Não os dois.
-vcenter_esxi_hostname: ""
-vcenter_resource_pool: ""
-
-# Caminho absoluto, com o datacenter, sem barra no final.
-# A barra final faz o módulo tratar a VM como nova e a segunda execução falha.
-# A pasta precisa existir no vCenter.
-vcenter_folder: "/DC1/vm/ansible-example"
-
 vcenter_datastore: "datastore1"
+# Caminhos absolutos, sem barra no final.
+vcenter_vm_folder: "/DC1/vm/ansible-example"
 vcenter_template: "template-rhel9"
-vcenter_network: "VM Network"
-vcenter_device_type: "vmxnet3"
-
-# present: existe com a configuração da lista; a energia não é alterada.
-# poweredon / poweredoff: além da configuração, garante a energia.
-vcenter_vm_state: "present"
-
-vcenter_annotation: "VM garantida pelo playbook Ansible."
-vcenter_domain: ""
-vcenter_dns_servers: []
-
-# Obrigatório em cada item: name, memory_mb, num_cpus.
-# O resto herda os valores acima.
-vcenter_vms:
-  - name: ansible-example-web-01
-    memory_mb: 2048
-    num_cpus: 2
-    annotation: "Web 01 de exemplo."
-
-  - name: ansible-example-web-02
-    memory_mb: 2048
-    num_cpus: 2
-    annotation: "Web 02 de exemplo."
-
-  - name: ansible-example-app-01
-    memory_mb: 4096
-    num_cpus: 4
-    num_cpu_cores_per_socket: 2
-    state: poweredoff
-    annotation: "App 01 de exemplo."
-
-    # customize: true aplica hostname (e IP, se ip estiver definido)
-    # só na criação. Execuções seguintes não refazem o customization.
-    # ip: "192.0.2.11"
-    # netmask: "255.255.255.0"
-    # gateway: "192.0.2.1"
-    # domain: "exemplo.local"
-    # dns_servers:
-    #   - "192.0.2.53"
-
-    # Disco extra. A unidade 0 costuma ser o disco do template.
-    # Não use unit_number 7 em controladora SCSI.
-    # data_disks:
-    #   - size_gb: 20
-    #     type: thin
-    #     controller_type: paravirtual
-    #     controller_number: 0
-    #     unit_number: 1
+vcenter_template_folder: "/DC1/vm/templates"

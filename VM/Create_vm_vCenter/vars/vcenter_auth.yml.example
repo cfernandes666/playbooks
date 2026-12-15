@@ -4,11 +4,8 @@
 #
 #   cp vars/vcenter_auth.yml.example vars/vcenter_auth.yml
 #
-# Alternativa: exportar variáveis de ambiente
-#   VCENTER_HOSTNAME / VCENTER_USERNAME / VCENTER_PASSWORD
-#   VCENTER_VALIDATE_CERTS / VCENTER_PORT
-# A collection também aceita VMWARE_HOST, VMWARE_USER, VMWARE_PASSWORD,
-# VMWARE_VALIDATE_CERTS e VMWARE_PORT.
+# Alternativa: VCENTER_HOSTNAME / VCENTER_USERNAME / VCENTER_PASSWORD
+# A collection também lê VMWARE_HOST, VMWARE_USER e VMWARE_PASSWORD.
 
 vcenter_hostname: "vcenter.exemplo.local"
 vcenter_username: "administrator@vsphere.local"

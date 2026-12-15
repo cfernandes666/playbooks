@@ -1,0 +1,12 @@
+---
+# Copie para netbox_auth.yml e preencha os valores.
+# Não versionar netbox_auth.yml com o token real.
+#
+#   cp vars/netbox_auth.yml.example vars/netbox_auth.yml
+#
+# Alternativa: NETBOX_URL / NETBOX_TOKEN / NETBOX_VALIDATE_CERTS
+# NETBOX_API e NETBOX_API_TOKEN também são aceitos.
+
+netbox_url: "https://netbox.exemplo.local"
+netbox_token: "<TOKEN_DA_API_NETBOX>"
+netbox_validate_certs: true
