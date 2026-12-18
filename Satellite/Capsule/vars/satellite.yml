@@ -1,0 +1,51 @@
+---
+# Satellite que já existe. O playbook gera o certificado e instala o Capsule nele.
+satellite_hostname: "satellite.exemplo.local"
+# Preencha quando o DNS ainda não resolve o Satellite a partir do Capsule.
+satellite_ip: ""
+
+satellite_organization: "Default Organization"
+satellite_location: "Default Location"
+
+# A activation key precisa entregar o RHEL e os repositórios do Capsule.
+capsule_activation_keys:
+  - "ak-capsule-rhel9"
+
+# Nomes dos repositórios seguem o padrão da documentação do Satellite 6.18 / RHEL 9.
+satellite_version: "6.18"
+capsule_rhel_major: "9"
+capsule_arch: "x86_64"
+
+# Capsule novo não tem a CA do Satellite. O curl inicial do registro usa -k.
+capsule_registration_insecure: true
+capsule_force_register: false
+# true roda o satellite-installer de novo mesmo que a porta 9090 já responda.
+capsule_force_install: false
+
+capsule_ansible_user: "root"
+satellite_ansible_user: "root"
+
+satellite_validate_certs: true
+
+# Portas do guia de instalação do Capsule.
+capsule_firewall_ports:
+  - "53/tcp"
+  - "53/udp"
+  - "67/udp"
+  - "69/udp"
+  - "80/tcp"
+  - "443/tcp"
+  - "5647/tcp"
+  - "8000/tcp"
+  - "8443/tcp"
+  - "9090/tcp"
+
+capsule_required_repos:
+  - "rhel-{{ capsule_rhel_major }}-for-{{ capsule_arch }}-baseos-rpms"
+  - "rhel-{{ capsule_rhel_major }}-for-{{ capsule_arch }}-appstream-rpms"
+  - "satellite-capsule-{{ satellite_version }}-for-rhel-{{ capsule_rhel_major }}-{{ capsule_arch }}-rpms"
+  - "satellite-maintenance-{{ satellite_version }}-for-rhel-{{ capsule_rhel_major }}-{{ capsule_arch }}-rpms"
+
+capsule_shortname: "{{ capsule_hostname.split('.')[0] }}"
+satellite_shortname: "{{ satellite_hostname.split('.')[0] }}"
+satellite_base_url: "https://{{ satellite_hostname }}"

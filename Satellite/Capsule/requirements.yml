@@ -1,0 +1,7 @@
+---
+collections:
+  # capsule_certs_generate e installer. Não está no Galaxy público:
+  # Automation Hub, ou o RPM ansible-collection-redhat-satellite_operations
+  # do repositório do Satellite.
+  - name: redhat.satellite_operations
+    version: ">=3.0.0"

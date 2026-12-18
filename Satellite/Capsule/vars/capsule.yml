@@ -1,0 +1,9 @@
+---
+# O que muda a cada Capsule. Também dá para passar na hora:
+#   ansible-playbook install_capsule.yml \
+#     -e capsule_hostname=capsule.exemplo.local -e capsule_ip=192.0.2.20
+capsule_hostname: "capsule.exemplo.local"
+capsule_ip: "192.0.2.20"
+
+# Pacote gerado no Satellite e copiado para o mesmo caminho no Capsule.
+capsule_certs_tar: "/root/{{ capsule_hostname }}-certs.tar"

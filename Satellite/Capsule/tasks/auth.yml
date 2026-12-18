@@ -1,0 +1,40 @@
+---
+- name: Verificar se vars/satellite_auth.yml existe
+  ansible.builtin.stat:
+    path: "{{ playbook_dir }}/vars/satellite_auth.yml"
+  register: satellite_auth_file
+  delegate_to: localhost
+  become: false
+
+- name: Carregar credenciais do Satellite (arquivo opcional)
+  ansible.builtin.include_vars:
+    file: "{{ playbook_dir }}/vars/satellite_auth.yml"
+  when: satellite_auth_file.stat.exists
+
+- name: Resolver autenticação (arquivo, vars ou ambiente)
+  vars:
+    _satellite_user_env: "{{ lookup('ansible.builtin.env', 'SATELLITE_USERNAME') }}"
+    _satellite_password_env: "{{ lookup('ansible.builtin.env', 'SATELLITE_PASSWORD') }}"
+    _satellite_validate_env: "{{ lookup('ansible.builtin.env', 'SATELLITE_VALIDATE_CERTS') }}"
+  ansible.builtin.set_fact:
+    satellite_username: >-
+      {{
+        satellite_username
+        | default(_satellite_user_env, true)
+        | default('', true)
+      }}
+    satellite_password: >-
+      {{
+        satellite_password
+        | default(_satellite_password_env, true)
+        | default('', true)
+      }}
+    satellite_validate_certs: >-
+      {{
+        (
+          satellite_validate_certs
+          | default(_satellite_validate_env | default('true', true), true)
+        ) | bool
+      }}
+  no_log: true
+  changed_when: false
