@@ -1,0 +1,85 @@
+---
+- name: Verificar se vars/satellite_auth.yml existe
+  ansible.builtin.stat:
+    path: "{{ playbook_dir }}/vars/satellite_auth.yml"
+  register: satellite_auth_file
+  delegate_to: localhost
+  become: false
+
+- name: Carregar credenciais do Satellite (arquivo opcional)
+  ansible.builtin.include_vars:
+    file: "{{ playbook_dir }}/vars/satellite_auth.yml"
+  when: satellite_auth_file.stat.exists
+
+- name: Resolver autenticação (arquivo, vars ou ambiente)
+  vars:
+    _satellite_url_env: "{{ lookup('ansible.builtin.env', 'SATELLITE_SERVER_URL') }}"
+    _satellite_user_env: "{{ lookup('ansible.builtin.env', 'SATELLITE_USERNAME') }}"
+    _satellite_password_env: "{{ lookup('ansible.builtin.env', 'SATELLITE_PASSWORD') }}"
+    _satellite_validate_env: "{{ lookup('ansible.builtin.env', 'SATELLITE_VALIDATE_CERTS') }}"
+  ansible.builtin.set_fact:
+    satellite_server_url: >-
+      {{
+        (
+          satellite_server_url
+          | default(_satellite_url_env, true)
+          | default('', true)
+        ) | regex_replace('/+$', '')
+      }}
+    satellite_username: >-
+      {{
+        satellite_username
+        | default(_satellite_user_env, true)
+        | default('', true)
+      }}
+    satellite_password: >-
+      {{
+        satellite_password
+        | default(_satellite_password_env, true)
+        | default('', true)
+      }}
+    satellite_validate_certs: >-
+      {{
+        (
+          satellite_validate_certs
+          | default(_satellite_validate_env | default('true', true), true)
+        ) | bool
+      }}
+  no_log: true
+  changed_when: false
+
+- name: Validar URL, organização e host group
+  ansible.builtin.assert:
+    that:
+      - satellite_server_url is match('^https://[^/\s]+$')
+      - satellite_username | length > 0
+      - satellite_organization | length > 0
+      - satellite_location | length > 0
+      - satellite_hostgroup | length > 0
+      - satellite_activation_keys is sequence
+      - satellite_activation_keys is not string
+      - satellite_activation_keys | length > 0
+      - satellite_jwt_expiration | int > 0
+    fail_msg: >-
+      Ajuste vars/vms.yml e a autenticação.
+      satellite_server_url precisa ser https://servidor, sem barra no final,
+      com organização, localização, host group e ao menos uma activation key.
+      O usuário vem de vars/satellite_auth.yml ou de SATELLITE_USERNAME.
+
+- name: Validar cada activation key
+  ansible.builtin.assert:
+    that:
+      - item is string
+      - item | length > 0
+    fail_msg: "Activation key vazia ou inválida em satellite_activation_keys."
+  loop: "{{ satellite_activation_keys }}"
+  loop_control:
+    label: "{{ item }}"
+
+- name: Validar a senha do Satellite
+  ansible.builtin.assert:
+    that:
+      - satellite_password | length > 0
+      - satellite_password != '<SENHA_DO_SATELLITE>'
+    fail_msg: >-
+      Defina a senha em vars/satellite_auth.yml ou na variável SATELLITE_PASSWORD.

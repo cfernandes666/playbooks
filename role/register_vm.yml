@@ -1,0 +1,44 @@
+---
+# Registra cada VM do grupo "vms" no Red Hat Satellite.
+# A role register_satellite_vm:
+#   1. Não registra de novo se o subscription-manager já aponta para este Satellite.
+#   2. Gera o comando de global registration na API.
+#   3. Executa o comando na VM e confirma o host na organização.
+#
+# Pré-requisitos:
+#   ansible-galaxy collection install -r requirements.yml
+#   pip install requests
+#   cp vars/satellite_auth.yml.example vars/satellite_auth.yml
+#   cp inventory/hosts.yml.example inventory/hosts.yml
+#
+# Validar só as variáveis, sem SSH na VM e sem chamar a API:
+#   ansible-playbook register_vm.yml -i inventory/hosts.yml --tags validate
+#
+# Execução:
+#   ansible-playbook register_vm.yml -i inventory/hosts.yml
+
+- name: Validar a configuração do registro
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tags:
+    - validate
+  vars_files:
+    - vars/vms.yml
+  tasks:
+    - name: Validar variáveis e autenticação
+      ansible.builtin.import_role:
+        name: register_satellite_vm
+        tasks_from: validate.yml
+
+- name: Registrar a VM no Red Hat Satellite
+  hosts: vms
+  gather_facts: false
+  become: true
+  tags:
+    - register
+  vars_files:
+    - vars/vms.yml
+  roles:
+    - role: register_satellite_vm

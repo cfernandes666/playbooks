@@ -1,0 +1,193 @@
+---
+# Idempotente:
+# - subscription-manager já aponta para este Satellite: não gera nem executa o registro.
+# - registrado em outro servidor: falha, salvo satellite_force true.
+# - sem registro: pede o comando na API e executa o curl na VM.
+
+- name: Validar parâmetros e autenticação
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Resolver o hostname do Satellite
+  ansible.builtin.set_fact:
+    satellite_server_hostname: "{{ satellite_server_url | urlsplit('hostname') | lower }}"
+
+- name: Ler o FQDN da VM
+  ansible.builtin.command: hostname -f
+  register: satellite_vm_hostname_cmd
+  changed_when: false
+
+- name: Validar o FQDN da VM
+  ansible.builtin.assert:
+    that:
+      - satellite_vm_hostname_cmd.stdout | trim is match('^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$')
+      - satellite_vm_hostname_cmd.stdout | trim is not match('^[0-9.]+$')
+    fail_msg: >-
+      hostname -f retornou '{{ satellite_vm_hostname_cmd.stdout | trim }}'.
+      O Satellite cadastra esse FQDN como nome da VM.
+
+- name: Guardar o FQDN da VM
+  ansible.builtin.set_fact:
+    satellite_vm_fqdn: "{{ satellite_vm_hostname_cmd.stdout | trim }}"
+
+- name: Verificar o certificado do subscription-manager
+  ansible.builtin.stat:
+    path: /etc/pki/consumer/cert.pem
+  register: satellite_consumer_cert
+
+- name: Consultar a identidade do subscription-manager
+  ansible.builtin.command: subscription-manager identity
+  register: satellite_subman_identity
+  changed_when: false
+  failed_when: false
+  when: satellite_consumer_cert.stat.exists
+
+- name: Falhar se a identidade local está quebrada
+  ansible.builtin.fail:
+    msg: >-
+      Existe /etc/pki/consumer/cert.pem, mas subscription-manager identity
+      retornou {{ satellite_subman_identity.rc | default('erro') }}.
+      {{ satellite_subman_identity.stderr | default(satellite_subman_identity.stdout) | default('') | trim }}
+  when:
+    - satellite_consumer_cert.stat.exists
+    - satellite_subman_identity.rc | default(1) != 0
+
+- name: Ler /etc/rhsm/rhsm.conf
+  ansible.builtin.slurp:
+    src: /etc/rhsm/rhsm.conf
+  register: satellite_rhsm_conf
+  when: satellite_consumer_cert.stat.exists
+
+- name: Extrair o servidor do RHSM
+  ansible.builtin.set_fact:
+    satellite_rhsm_hostname: "{{ satellite_rhsm_hostname_found | regex_replace(':\\d+$', '') | lower }}"
+  vars:
+    satellite_rhsm_line: "{{ ((satellite_rhsm_conf.content | default('')) | b64decode) | regex_search('(?m)^[ \\t]*hostname[ \\t]*=[ \\t]*[^\\s#]+') }}"
+    satellite_rhsm_hostname_found: "{{ satellite_rhsm_line | default('', true) | regex_replace('^[ \\t]*hostname[ \\t]*=[ \\t]*', '') }}"
+  when: satellite_consumer_cert.stat.exists
+
+- name: Recusar RHSM sem hostname
+  ansible.builtin.fail:
+    msg: >-
+      /etc/rhsm/rhsm.conf não tem hostname. Não dá para saber
+      em qual Satellite esta VM está registrada.
+  when:
+    - satellite_consumer_cert.stat.exists
+    - satellite_rhsm_hostname | default('') | length == 0
+
+- name: Recusar VM registrada em outro Satellite
+  ansible.builtin.fail:
+    msg: >-
+      A VM está registrada em {{ satellite_rhsm_hostname }}.
+      Para registrar em {{ satellite_server_hostname }},
+      execute de novo com satellite_force: true.
+  when:
+    - satellite_consumer_cert.stat.exists
+    - (satellite_rhsm_hostname | default('') | lower) != satellite_server_hostname
+    - not (satellite_force | bool)
+
+- name: Marcar registro já existente neste Satellite
+  ansible.builtin.set_fact:
+    satellite_vm_already_registered: >-
+      {{
+        satellite_consumer_cert.stat.exists
+        and (satellite_rhsm_hostname | default('') | lower) == satellite_server_hostname
+        and not (satellite_force | bool)
+      }}
+
+- name: Verificar se curl está instalado
+  ansible.builtin.command: curl --version
+  register: satellite_curl
+  changed_when: false
+  failed_when: false
+  when: not (satellite_vm_already_registered | bool)
+
+- name: Exigir curl para o comando de registro
+  ansible.builtin.fail:
+    msg: >-
+      curl não está instalado nesta VM.
+      O comando de registro do Satellite usa curl.
+  when:
+    - not (satellite_vm_already_registered | bool)
+    - satellite_curl.rc | default(1) != 0
+
+- name: Gerar o comando de registro
+  theforeman.foreman.registration_command:
+    username: "{{ satellite_username }}"
+    password: "{{ satellite_password }}"
+    server_url: "{{ satellite_server_url }}"
+    validate_certs: "{{ satellite_validate_certs | bool }}"
+    organization: "{{ satellite_organization }}"
+    location: "{{ satellite_location }}"
+    hostgroup: "{{ satellite_hostgroup }}"
+    activation_keys: "{{ satellite_activation_keys }}"
+    force: "{{ satellite_force | bool }}"
+    insecure: "{{ satellite_insecure | bool }}"
+    update_packages: "{{ satellite_update_packages | bool }}"
+    setup_insights: "{{ satellite_setup_insights | bool }}"
+    setup_remote_execution: "{{ satellite_setup_remote_execution | bool }}"
+    jwt_expiration: "{{ satellite_jwt_expiration | int }}"
+  delegate_to: localhost
+  become: false
+  no_log: "{{ satellite_no_log | bool }}"
+  register: satellite_registration
+  when:
+    - not (satellite_vm_already_registered | bool)
+    - not ansible_check_mode
+
+# O Satellite devolve um pipeline (curl ... | bash). Por isso esta task usa shell.
+- name: Executar o registro na VM
+  ansible.builtin.shell:
+    cmd: "{{ satellite_registration.registration_command | default('') }}"
+  no_log: "{{ satellite_no_log | bool }}"
+  when:
+    - not (satellite_vm_already_registered | bool)
+    - not ansible_check_mode
+    - satellite_registration.registration_command | default('') | length > 0
+
+- name: Confirmar a identidade local
+  ansible.builtin.command: subscription-manager identity
+  changed_when: false
+  when:
+    - not (satellite_vm_already_registered | bool)
+    - not ansible_check_mode
+
+- name: Confirmar a VM no Satellite
+  theforeman.foreman.host_info:
+    username: "{{ satellite_username }}"
+    password: "{{ satellite_password }}"
+    server_url: "{{ satellite_server_url }}"
+    validate_certs: "{{ satellite_validate_certs | bool }}"
+    organization: "{{ satellite_organization }}"
+    search: 'name = "{{ satellite_vm_fqdn }}"'
+  delegate_to: localhost
+  become: false
+  register: satellite_host_lookup
+  when: (satellite_vm_already_registered | bool) or (not ansible_check_mode)
+
+- name: Exigir a VM cadastrada no Satellite
+  ansible.builtin.assert:
+    that:
+      - satellite_host_lookup.hosts | default([]) | length == 1
+    fail_msg: >-
+      A API do Satellite não encontrou a VM {{ satellite_vm_fqdn }}
+      na organização {{ satellite_organization }}.
+      Se o subscription-manager já aponta para este servidor,
+      execute de novo com satellite_force: true.
+  when: (satellite_vm_already_registered | bool) or (not ansible_check_mode)
+
+- name: Informar o resultado
+  ansible.builtin.debug:
+    msg: >-
+      {{ satellite_vm_fqdn }}
+      {{ 'já estava registrada em' if (satellite_vm_already_registered | bool) else 'foi registrada em' }}
+      {{ satellite_server_hostname }}.
+  when: (satellite_vm_already_registered | bool) or (not ansible_check_mode)
+
+- name: Informar o que o check mode faria
+  ansible.builtin.debug:
+    msg: >-
+      Check mode: {{ satellite_vm_fqdn }} seria registrada em
+      {{ satellite_server_hostname }}.
+  when:
+    - ansible_check_mode
+    - not (satellite_vm_already_registered | bool)

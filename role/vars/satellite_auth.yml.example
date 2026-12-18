@@ -1,0 +1,13 @@
+---
+# Copie para satellite_auth.yml e preencha os valores.
+# Não versionar satellite_auth.yml com a senha real.
+#
+#   cp vars/satellite_auth.yml.example vars/satellite_auth.yml
+#
+# Alternativa: SATELLITE_SERVER_URL / SATELLITE_USERNAME / SATELLITE_PASSWORD
+# SATELLITE_VALIDATE_CERTS=false desliga a validação do certificado na API.
+
+satellite_server_url: "https://satellite.exemplo.local"
+satellite_username: "admin"
+satellite_password: "<SENHA_DO_SATELLITE>"
+satellite_validate_certs: true

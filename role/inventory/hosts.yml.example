@@ -1,0 +1,15 @@
+---
+# Copie para hosts.yml e ajuste os hosts.
+# Não versionar hosts.yml se ele tiver senha ou chave.
+#
+#   cp inventory/hosts.yml.example inventory/hosts.yml
+#
+# O nome abaixo é só o alvo de SSH.
+# A role registra o FQDN que `hostname -f` devolver na VM.
+
+all:
+  children:
+    vms:
+      hosts:
+        vm01.exemplo.local:
+          # ansible_user: cloud-user
