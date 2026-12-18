@@ -13,5 +13,6 @@ Aqui ficam playbooks de referência e demonstração para uso com Ansible / Ansi
 | [`Security/Hashicorp_Vault/`](Security/Hashicorp_Vault/) | Pasta e secret de exemplo no HashiCorp Vault (KV v2) |
 | [`VM/Create_vm_vCenter/`](VM/Create_vm_vCenter/) | Reserva IP no NetBox e cria a VM no vCenter |
 | [`role/`](role/) | Registra uma VM no Red Hat Satellite |
+| [`Satellite/Capsule/`](Satellite/Capsule/) | Instala um Capsule e gera os certificados |
 
 Consulte o README de cada exemplo para pré-requisitos e instruções de execução.

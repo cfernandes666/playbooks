@@ -1,0 +1,589 @@
+---
+# Instala um Capsule no Satellite sem colar o comando do capsule-certs-generate.
+#
+# Entrada de cada execução: capsule_hostname e capsule_ip (vars/capsule.yml ou -e).
+# O restante lê vars/satellite.yml e a senha da API.
+#
+# No Satellite, a role redhat.satellite_operations.capsule_certs_generate
+# cria o pacote de certificados. No Capsule, redhat.satellite_operations.installer
+# roda satellite-installer --scenario capsule com as chaves OAuth do Satellite.
+#
+# Pré-requisitos:
+#   ansible-galaxy collection install -r requirements.yml
+#   cp vars/satellite_auth.yml.example vars/satellite_auth.yml
+#
+# Validar só as variáveis, sem SSH e sem API:
+#   ansible-playbook install_capsule.yml -i inventory/hosts.yml --tags validate
+#
+# Execução:
+#   ansible-playbook install_capsule.yml -i inventory/hosts.yml
+
+- name: Validar a configuração do Capsule
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  vars_files:
+    - vars/capsule.yml
+    - vars/satellite.yml
+  tasks:
+    - name: Carregar autenticação
+      ansible.builtin.include_tasks:
+        file: tasks/auth.yml
+        apply:
+          tags:
+            - validate
+            - install
+      tags:
+        - validate
+        - install
+
+    - name: Validar hostname, IP e destino
+      tags:
+        - validate
+        - install
+      ansible.builtin.assert:
+        that:
+          - capsule_hostname is match('^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$')
+          - satellite_hostname is match('^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$')
+          - capsule_hostname != satellite_hostname
+          - >-
+            capsule_ip is match('^((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)[.]){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$')
+            or capsule_ip is match('^[0-9A-Fa-f:]+$')
+          - satellite_ip | length == 0 or satellite_ip is match('^((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)[.]){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$') or satellite_ip is match('^[0-9A-Fa-f:]+$')
+          - satellite_organization | length > 0
+          - satellite_location | length > 0
+          - capsule_activation_keys is sequence
+          - capsule_activation_keys is not string
+          - capsule_activation_keys | length > 0
+          - satellite_version is match('^[0-9]+[.][0-9]+$')
+          - capsule_rhel_major is match('^[0-9]+$')
+          - capsule_arch | length > 0
+          - capsule_required_repos | length == 4
+          - capsule_firewall_ports | length > 0
+          - capsule_ansible_user | length > 0
+          - satellite_ansible_user | length > 0
+          - satellite_username | default('') | length > 0
+          - satellite_password | default('') | length > 0
+          - satellite_password | default('') != '<SENHA_DO_SATELLITE>'
+        fail_msg: >-
+          Ajuste vars/capsule.yml (hostname e IP) e vars/satellite.yml.
+          A senha vem de vars/satellite_auth.yml ou de SATELLITE_PASSWORD.
+
+- name: Montar o inventário e localizar organização e localização
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tags:
+    - install
+  vars_files:
+    - vars/capsule.yml
+    - vars/satellite.yml
+  tasks:
+    - name: Carregar autenticação
+      ansible.builtin.include_tasks:
+        file: tasks/auth.yml
+        apply:
+          tags:
+            - install
+
+    - name: Localizar a organização
+      ansible.builtin.uri:
+        url: "{{ satellite_base_url }}/api/organizations?search={{ org_search | urlencode }}"
+        url_username: "{{ satellite_username }}"
+        url_password: "{{ satellite_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ satellite_validate_certs | bool }}"
+        method: GET
+        status_code: [200]
+      vars:
+        org_search: 'name = "{{ satellite_organization }}"'
+      register: capsule_org_lookup
+
+    - name: Localizar a localização
+      ansible.builtin.uri:
+        url: "{{ satellite_base_url }}/api/locations?search={{ loc_search | urlencode }}"
+        url_username: "{{ satellite_username }}"
+        url_password: "{{ satellite_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ satellite_validate_certs | bool }}"
+        method: GET
+        status_code: [200]
+      vars:
+        loc_search: 'name = "{{ satellite_location }}"'
+      register: capsule_loc_lookup
+
+    - name: Exigir uma organização e uma localização
+      ansible.builtin.assert:
+        that:
+          - capsule_org_lookup.json.results | default([]) | length == 1
+          - capsule_loc_lookup.json.results | default([]) | length == 1
+        fail_msg: >-
+          A API não encontrou exatamente uma organização
+          '{{ satellite_organization }}' e uma localização '{{ satellite_location }}'.
+
+    - name: Guardar os IDs de organização e localização
+      ansible.builtin.set_fact:
+        capsule_organization_id: "{{ capsule_org_lookup.json.results[0].id }}"
+        capsule_location_id: "{{ capsule_loc_lookup.json.results[0].id }}"
+      changed_when: false
+
+    - name: Incluir o Capsule no inventário
+      ansible.builtin.add_host:
+        name: "{{ capsule_hostname }}"
+        groups: capsule_targets
+        ansible_host: "{{ capsule_ip }}"
+        ansible_user: "{{ capsule_ansible_user }}"
+
+    - name: Incluir o Satellite no inventário
+      ansible.builtin.add_host:
+        name: "{{ satellite_hostname }}"
+        groups: satellite_targets
+        ansible_host: "{{ satellite_ip | default(satellite_hostname, true) }}"
+        ansible_user: "{{ satellite_ansible_user }}"
+
+- name: Preparar o host do Capsule
+  hosts: capsule_targets
+  gather_facts: false
+  become: true
+  tags:
+    - install
+  vars_files:
+    - vars/capsule.yml
+    - vars/satellite.yml
+  tasks:
+    - name: Carregar autenticação
+      ansible.builtin.include_tasks:
+        file: tasks/auth.yml
+        apply:
+          tags:
+            - install
+
+    - name: Publicar hostname e IP no /etc/hosts
+      ansible.builtin.blockinfile:
+        path: /etc/hosts
+        marker: "# {mark} CAPSULE INSTALL"
+        block: "{{ capsule_hosts_block }}"
+      vars:
+        capsule_hosts_block: |
+          {{ capsule_ip }} {{ capsule_hostname }} {{ capsule_shortname }}
+          {% if satellite_ip | length > 0 %}
+          {{ satellite_ip }} {{ satellite_hostname }} {{ satellite_shortname }}
+          {% endif %}
+
+    - name: Definir o hostname do Capsule
+      ansible.builtin.hostname:
+        name: "{{ capsule_hostname }}"
+
+    - name: Conferir o FQDN
+      ansible.builtin.command: hostname -f
+      register: capsule_fqdn_cmd
+      changed_when: false
+
+    - name: Exigir que o FQDN seja o hostname informado
+      ansible.builtin.assert:
+        that:
+          - capsule_fqdn_cmd.stdout | trim == capsule_hostname
+        fail_msg: >-
+          hostname -f devolveu '{{ capsule_fqdn_cmd.stdout | trim }}'.
+          O certificado do Capsule usa {{ capsule_hostname }}.
+
+    - name: Garantir o chronyd
+      ansible.builtin.service:
+        name: chronyd
+        state: started
+        enabled: true
+
+    - name: Garantir o firewalld
+      ansible.builtin.service:
+        name: firewalld
+        state: started
+        enabled: true
+
+    - name: Abrir as portas do Capsule
+      ansible.builtin.command:
+        argv:
+          - firewall-cmd
+          - --permanent
+          - --add-port={{ item }}
+      loop: "{{ capsule_firewall_ports }}"
+      register: capsule_firewall
+      changed_when: >-
+        'ALREADY_ENABLED' not in (
+          (capsule_firewall.stdout | default('')) ~ (capsule_firewall.stderr | default(''))
+        )
+      failed_when:
+        - capsule_firewall.rc != 0
+        - >-
+          'ALREADY_ENABLED' not in (
+            (capsule_firewall.stdout | default('')) ~ (capsule_firewall.stderr | default(''))
+          )
+
+    - name: Recarregar o firewall
+      ansible.builtin.command: firewall-cmd --reload
+      when: capsule_firewall is changed
+
+    - name: Verificar o certificado do subscription-manager
+      ansible.builtin.stat:
+        path: /etc/pki/consumer/cert.pem
+      register: capsule_consumer_cert
+
+    - name: Ler /etc/rhsm/rhsm.conf
+      ansible.builtin.slurp:
+        src: /etc/rhsm/rhsm.conf
+      register: capsule_rhsm_conf
+      when: capsule_consumer_cert.stat.exists
+
+    - name: Extrair o servidor do RHSM
+      ansible.builtin.set_fact:
+        capsule_rhsm_hostname: "{{ capsule_rhsm_hostname_found | regex_replace(':\\d+$', '') | lower }}"
+      vars:
+        capsule_rhsm_line: "{{ ((capsule_rhsm_conf.content | default('')) | b64decode) | regex_search('(?m)^[ \\t]*hostname[ \\t]*=[ \\t]*[^\\s#]+') }}"
+        capsule_rhsm_hostname_found: "{{ capsule_rhsm_line | default('', true) | regex_replace('^[ \\t]*hostname[ \\t]*=[ \\t]*', '') }}"
+      when: capsule_consumer_cert.stat.exists
+
+    - name: Recusar host registrado em outro servidor
+      ansible.builtin.fail:
+        msg: >-
+          O host está registrado em {{ capsule_rhsm_hostname }}.
+          Para registrar em {{ satellite_hostname }}, use capsule_force_register: true.
+      when:
+        - capsule_consumer_cert.stat.exists
+        - (capsule_rhsm_hostname | default('') | lower) != (satellite_hostname | lower)
+        - not (capsule_force_register | bool)
+
+    - name: Marcar registro já existente neste Satellite
+      ansible.builtin.set_fact:
+        capsule_already_registered: >-
+          {{
+            capsule_consumer_cert.stat.exists
+            and (capsule_rhsm_hostname | default('') | lower) == (satellite_hostname | lower)
+            and not (capsule_force_register | bool)
+          }}
+
+    - name: Gerar o comando de registro
+      ansible.builtin.uri:
+        url: "{{ satellite_base_url }}/api/registration_commands"
+        url_username: "{{ satellite_username }}"
+        url_password: "{{ satellite_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ satellite_validate_certs | bool }}"
+        method: POST
+        body_format: json
+        status_code: [200]
+        body: >-
+          {{
+            {
+              'registration_command': {
+                'organization_id': hostvars['localhost']['capsule_organization_id'] | int,
+                'location_id': hostvars['localhost']['capsule_location_id'] | int,
+                'activation_keys': capsule_activation_keys,
+                'insecure': capsule_registration_insecure | bool,
+                'force': capsule_force_register | bool,
+                'update_packages': false,
+                'setup_insights': false,
+                'setup_remote_execution': true,
+                'jwt_expiration': 4
+              }
+            }
+          }}
+      register: capsule_registration
+      no_log: true
+      delegate_to: localhost
+      become: false
+      when: not (capsule_already_registered | bool)
+
+    - name: Exigir um comando de registro
+      ansible.builtin.assert:
+        that:
+          - capsule_registration.json.registration_command | default('') is search('curl|wget')
+        fail_msg: A API do Satellite não devolveu um comando de registro.
+      no_log: true
+      when: not (capsule_already_registered | bool)
+
+    # O Satellite devolve um pipeline (curl ... | bash).
+    - name: Registrar o host no Satellite
+      ansible.builtin.shell:
+        cmd: "{{ capsule_registration.json.registration_command }}"
+      no_log: true
+      when: not (capsule_already_registered | bool)
+
+    - name: Confirmar a identidade local
+      ansible.builtin.command: subscription-manager identity
+      changed_when: false
+      when: not (capsule_already_registered | bool)
+
+    - name: Listar repositórios habilitados
+      ansible.builtin.command: subscription-manager repos --list-enabled
+      register: capsule_enabled_repos_cmd
+      changed_when: false
+
+    - name: Guardar os repositórios habilitados
+      ansible.builtin.set_fact:
+        capsule_enabled_repos: "{{ capsule_enabled_repos_cmd.stdout | regex_findall('Repo ID:\\s*(\\S+)') }}"
+
+    - name: Desabilitar repositórios que não são do Capsule
+      ansible.builtin.command:
+        argv:
+          - subscription-manager
+          - repos
+          - --disable
+          - "*"
+      when: >-
+        (capsule_required_repos | difference(capsule_enabled_repos) | length > 0)
+        or (capsule_enabled_repos | difference(capsule_required_repos) | length > 0)
+
+    - name: Habilitar os repositórios do Capsule
+      ansible.builtin.command:
+        argv:
+          - subscription-manager
+          - repos
+          - --enable={{ item }}
+      loop: "{{ capsule_required_repos }}"
+      when: >-
+        (capsule_required_repos | difference(capsule_enabled_repos) | length > 0)
+        or (capsule_enabled_repos | difference(capsule_required_repos) | length > 0)
+
+    - name: Instalar o pacote satellite-capsule
+      ansible.builtin.dnf:
+        name: satellite-capsule
+        state: present
+        update_cache: true
+
+- name: Gerar os certificados do Capsule no Satellite
+  hosts: satellite_targets
+  gather_facts: false
+  become: true
+  tags:
+    - install
+  vars_files:
+    - vars/capsule.yml
+    - vars/satellite.yml
+  tasks:
+    - name: Publicar o Capsule no /etc/hosts do Satellite
+      ansible.builtin.blockinfile:
+        path: /etc/hosts
+        marker: "# {mark} CAPSULE {{ capsule_hostname }}"
+        block: |
+          {{ capsule_ip }} {{ capsule_hostname }} {{ capsule_shortname }}
+
+    - name: Gerar o pacote de certificados
+      ansible.builtin.include_role:
+        name: redhat.satellite_operations.capsule_certs_generate
+      vars:
+        satellite_capsule_certs_generate_fqdn: "{{ capsule_hostname }}"
+        satellite_capsule_certs_generate_tarball: "{{ capsule_certs_tar }}"
+
+- name: Copiar os certificados e instalar o Capsule
+  hosts: capsule_targets
+  gather_facts: false
+  become: true
+  tags:
+    - install
+  vars_files:
+    - vars/capsule.yml
+    - vars/satellite.yml
+  tasks:
+    - name: Levar o pacote de certificados até o Capsule
+      block:
+        - name: Criar o diretório local dos certificados
+          ansible.builtin.file:
+            path: "{{ playbook_dir }}/.certs"
+            state: directory
+            mode: "0700"
+          delegate_to: localhost
+          become: false
+
+        - name: Buscar o pacote no Satellite
+          ansible.builtin.fetch:
+            src: "{{ capsule_certs_tar }}"
+            dest: "{{ playbook_dir }}/.certs/{{ capsule_hostname }}-certs.tar"
+            flat: true
+          delegate_to: "{{ satellite_hostname }}"
+
+        - name: Copiar o pacote para o Capsule
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/.certs/{{ capsule_hostname }}-certs.tar"
+            dest: "{{ capsule_certs_tar }}"
+            owner: root
+            group: root
+            mode: "0600"
+      always:
+        - name: Apagar a cópia local do pacote
+          ansible.builtin.file:
+            path: "{{ playbook_dir }}/.certs/{{ capsule_hostname }}-certs.tar"
+            state: absent
+          delegate_to: localhost
+          become: false
+
+    - name: Ver se o Capsule já responde
+      ansible.builtin.uri:
+        url: "https://{{ capsule_hostname }}:9090/features"
+        validate_certs: false
+        method: GET
+        timeout: 15
+      register: capsule_features
+      failed_when: false
+      changed_when: false
+
+    - name: Marcar Capsule já instalado
+      ansible.builtin.set_fact:
+        capsule_skip_installer: >-
+          {{
+            (capsule_features.status | default(0) | int) == 200
+            and not (capsule_force_install | bool)
+          }}
+
+    - name: Ler as chaves OAuth do Satellite
+      ansible.builtin.slurp:
+        src: /etc/foreman/settings.yaml
+      register: capsule_foreman_settings
+      no_log: true
+      delegate_to: "{{ satellite_hostname }}"
+      when: not (capsule_skip_installer | bool)
+
+    - name: Guardar as chaves OAuth
+      ansible.builtin.set_fact:
+        capsule_oauth_key: "{{ capsule_oauth_key_found | trim('\"') | trim(\"'\") }}"
+        capsule_oauth_secret: "{{ capsule_oauth_secret_found | trim('\"') | trim(\"'\") }}"
+      vars:
+        capsule_oauth_text: "{{ capsule_foreman_settings.content | b64decode }}"
+        capsule_oauth_key_found: >-
+          {{
+            (capsule_oauth_text | regex_findall('(?m)^:oauth_consumer_key:\s*(\S+)'))
+            | first | default('')
+          }}
+        capsule_oauth_secret_found: >-
+          {{
+            (capsule_oauth_text | regex_findall('(?m)^:oauth_consumer_secret:\s*(\S+)'))
+            | first | default('')
+          }}
+      no_log: true
+      when: not (capsule_skip_installer | bool)
+
+    - name: Exigir as chaves OAuth
+      ansible.builtin.assert:
+        that:
+          - capsule_oauth_key | default('') | length > 0
+          - capsule_oauth_secret | default('') | length > 0
+        fail_msg: >-
+          /etc/foreman/settings.yaml no Satellite não tem
+          :oauth_consumer_key e :oauth_consumer_secret.
+      no_log: true
+      when: not (capsule_skip_installer | bool)
+
+    - name: Instalar o cenário capsule
+      ansible.builtin.include_role:
+        name: redhat.satellite_operations.installer
+      vars:
+        satellite_installer_scenario: capsule
+        satellite_installer_package: satellite-capsule
+        satellite_installer_no_colors: true
+        satellite_installer_timeout: 3600
+        satellite_installer_options:
+          - "--certs-tar-file {{ capsule_certs_tar }}"
+          - "--foreman-proxy-foreman-base-url {{ satellite_base_url }}"
+          - "--foreman-proxy-trusted-hosts {{ satellite_hostname }}"
+          - "--foreman-proxy-trusted-hosts {{ capsule_hostname }}"
+          - "--foreman-proxy-oauth-consumer-key {{ capsule_oauth_key }}"
+          - "--foreman-proxy-oauth-consumer-secret {{ capsule_oauth_secret }}"
+      when: not (capsule_skip_installer | bool)
+
+- name: Associar o Capsule à organização e à localização
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tags:
+    - install
+  vars_files:
+    - vars/capsule.yml
+    - vars/satellite.yml
+  tasks:
+    - name: Carregar autenticação
+      ansible.builtin.include_tasks:
+        file: tasks/auth.yml
+        apply:
+          tags:
+            - install
+
+    - name: Esperar o Capsule na API
+      ansible.builtin.uri:
+        url: "{{ satellite_base_url }}/api/smart_proxies?search={{ proxy_search | urlencode }}"
+        url_username: "{{ satellite_username }}"
+        url_password: "{{ satellite_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ satellite_validate_certs | bool }}"
+        method: GET
+        status_code: [200]
+      vars:
+        proxy_search: 'name = "{{ capsule_hostname }}"'
+      register: capsule_proxy_lookup
+      until: capsule_proxy_lookup.json.results | default([]) | length == 1
+      retries: 12
+      delay: 10
+
+    - name: Guardar a associação atual
+      ansible.builtin.set_fact:
+        capsule_proxy: "{{ capsule_proxy_lookup.json.results[0] }}"
+        capsule_current_org_ids: >-
+          {{
+            capsule_proxy_lookup.json.results[0].organization_ids
+            | default(
+                capsule_proxy_lookup.json.results[0].organizations
+                | default([]) | map(attribute='id') | list,
+                true
+              )
+          }}
+        capsule_current_loc_ids: >-
+          {{
+            capsule_proxy_lookup.json.results[0].location_ids
+            | default(
+                capsule_proxy_lookup.json.results[0].locations
+                | default([]) | map(attribute='id') | list,
+                true
+              )
+          }}
+      changed_when: false
+
+    - name: Associar organização e localização
+      ansible.builtin.uri:
+        url: "{{ satellite_base_url }}/api/smart_proxies/{{ capsule_proxy.id }}"
+        url_username: "{{ satellite_username }}"
+        url_password: "{{ satellite_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ satellite_validate_certs | bool }}"
+        method: PUT
+        body_format: json
+        status_code: [200]
+        body: >-
+          {{
+            {
+              'smart_proxy': {
+                'organization_ids': (capsule_current_org_ids + [capsule_organization_id | int]) | unique,
+                'location_ids': (capsule_current_loc_ids + [capsule_location_id | int]) | unique
+              }
+            }
+          }}
+      when: >-
+        (capsule_organization_id | string) not in (capsule_current_org_ids | map('string') | list)
+        or (capsule_location_id | string) not in (capsule_current_loc_ids | map('string') | list)
+
+    - name: Atualizar as features do Capsule
+      ansible.builtin.uri:
+        url: "{{ satellite_base_url }}/api/smart_proxies/{{ capsule_proxy.id }}/refresh"
+        url_username: "{{ satellite_username }}"
+        url_password: "{{ satellite_password }}"
+        force_basic_auth: true
+        validate_certs: "{{ satellite_validate_certs | bool }}"
+        method: PUT
+        status_code: [200]
+        timeout: 180
+
+    - name: Informar o resultado
+      ansible.builtin.debug:
+        msg: >-
+          {{ capsule_hostname }} ({{ capsule_ip }}) instalado no
+          {{ satellite_hostname }}, organização {{ satellite_organization }},
+          localização {{ satellite_location }}.
