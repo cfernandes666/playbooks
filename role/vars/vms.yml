@@ -1,0 +1,26 @@
+---
+# Destino do registro. A organization, a location e o host group já existem no Satellite.
+# A activation key entrega as subscriptions e o content view da VM.
+satellite_organization: "Default Organization"
+satellite_location: "Default Location"
+satellite_hostgroup: "rhel9-vms"
+satellite_activation_keys:
+  - "ak-rhel9-vms"
+
+# false valida o certificado no curl inicial da VM.
+# true equivale ao curl -k, para um Satellite com CA que a VM ainda não confia.
+satellite_insecure: false
+
+# true apaga o registro anterior e roda subscription-manager com --force.
+satellite_force: false
+
+# false não dispara update de pacotes durante o registro.
+satellite_update_packages: false
+satellite_setup_insights: true
+satellite_setup_remote_execution: true
+
+# Horas de validade do token embutido no comando de registro.
+satellite_jwt_expiration: 4
+
+# true esconde o comando (ele carrega um token) no output do Ansible.
+satellite_no_log: true

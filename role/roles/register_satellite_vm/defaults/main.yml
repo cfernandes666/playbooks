@@ -1,0 +1,20 @@
+---
+# Credenciais ficam vazias de propósito. O playbook resolve
+# vars/satellite_auth.yml ou SATELLITE_SERVER_URL / SATELLITE_USERNAME / SATELLITE_PASSWORD.
+satellite_server_url: ""
+satellite_username: ""
+satellite_password: ""
+
+satellite_organization: "Default Organization"
+satellite_location: "Default Location"
+satellite_hostgroup: "rhel9-vms"
+satellite_activation_keys:
+  - "ak-rhel9-vms"
+
+satellite_insecure: false
+satellite_force: false
+satellite_update_packages: false
+satellite_setup_insights: true
+satellite_setup_remote_execution: true
+satellite_jwt_expiration: 4
+satellite_no_log: true

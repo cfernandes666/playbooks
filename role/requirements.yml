@@ -1,0 +1,6 @@
+---
+collections:
+  # registration_command existe desde a 4.0.0.
+  # theforeman.foreman é a upstream da redhat.satellite e fala com o Satellite.
+  - name: theforeman.foreman
+    version: ">=4.0.0"
